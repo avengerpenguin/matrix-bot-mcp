@@ -22,7 +22,8 @@ dev = [
     "mypy",
     "pre-commit",
     "langchain[mcp]",
-    "langchain-openai",
+    "llama-cpp-python",
+    "huggingface-hub",
     "testcontainers",
 ]
 

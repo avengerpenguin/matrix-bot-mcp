@@ -40,8 +40,8 @@ async def test_ask_user_messages_user(agent, alice, room_id):
 
         assert len(messages) == 1, messages
         body = messages[0].body.casefold()
-        assert "favourite" in body, body
-        assert "colour" in body, body
+        assert "favourite" in body or "favorite" in body, body
+        assert "colour" in body or "color" in body, body
     finally:
         if not agent_task.done():
             agent_task.cancel()
@@ -88,8 +88,8 @@ async def test_ask_user_receives_user_response(agent, alice, room_id):
         assert len(messages) == 1, messages
         message = messages[0]
         body = message.body.casefold()
-        assert "favourite" in body, body
-        assert "colour" in body, body
+        assert "favourite" in body or "favorite" in body, body
+        assert "colour" in body or "color" in body, body
 
         send_response = await alice.room_send(
             room_id=room_id,

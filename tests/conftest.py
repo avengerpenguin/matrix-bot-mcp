@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import sys
+import threading
 from pathlib import Path
 
 import httpx
@@ -8,8 +9,8 @@ import pytest
 import pytest_asyncio
 from langchain.agents import create_agent
 from langchain.mcp import MCPAdapter
-from langchain_openai import ChatOpenAI
 from langgraph.graph.state import CompiledStateGraph
+from llama_cpp import Llama
 from nio import (
     AsyncClient,
     JoinResponse,
@@ -19,6 +20,14 @@ from nio import (
 )
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.waiting_utils import wait_for_logs
+
+from tests.llama_chat_model import (
+    QWEN_MODEL_FILENAME,
+    QWEN_MODEL_REPO,
+    QWEN_MODEL_REVISION,
+    LlamaChatModel,
+    configure_qwen_chat_template,
+)
 
 REGISTRATION_SHARED_SECRET = "*oU;x:ag7F,Ojyu;BdtQ8;Afdi-iMy8ax.jSEMS,rUJeaauu~X"
 ALICE_USERNAME = "alice"
@@ -68,6 +77,27 @@ def register_user(base_url: str, username: str, password: str) -> None:
 
 
 @pytest.fixture(scope="session")
+def llama_model():
+    model = Llama.from_pretrained(
+        repo_id=QWEN_MODEL_REPO,
+        revision=QWEN_MODEL_REVISION,
+        filename=QWEN_MODEL_FILENAME,
+        n_ctx=4096,
+        verbose=False,
+    )
+    try:
+        configure_qwen_chat_template(model)
+        yield model
+    finally:
+        model.close()
+
+
+@pytest.fixture(scope="session")
+def llama_inference_lock():
+    return threading.Lock()
+
+
+@pytest.fixture(scope="session")
 def synapse_url() -> str:
     data_dir = Path(__file__).parent / "synapse-data"
 
@@ -104,7 +134,13 @@ def synapse_url() -> str:
 
 
 @pytest_asyncio.fixture
-async def agent(synapse_url, room_id, bot) -> CompiledStateGraph:
+async def agent(
+    synapse_url,
+    room_id,
+    bot,
+    llama_model,
+    llama_inference_lock,
+) -> CompiledStateGraph:
     async with MCPAdapter(
         {
             "mcpServers": {
@@ -124,13 +160,20 @@ async def agent(synapse_url, room_id, bot) -> CompiledStateGraph:
             }
         }
     ) as adapter:
-        tools = await adapter.list_tools()
-        llm = ChatOpenAI(
-            base_url="http://localhost:5276/v1",
-            api_key="dummy",
-            model="mlx-community/Qwen3.5-0.8B-MLX-4bit",
+        tools = sorted(await adapter.list_tools(), key=lambda tool: tool.name)
+        model = LlamaChatModel(
+            llm=llama_model,
+            temperature=0.0,
+            inference_lock=llama_inference_lock,
         )
-        yield create_agent(model=llm, tools=tools)
+        yield create_agent(
+            model=model,
+            tools=tools,
+            system_prompt=(
+                "Use notify_user for updates when no reply is needed. Use ask_user "
+                "only when you need the user's answer before continuing."
+            ),
+        )
 
 
 @pytest_asyncio.fixture
