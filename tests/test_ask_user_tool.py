@@ -54,9 +54,7 @@ async def test_ask_user_waits_for_matching_thread_reply(
                 messages.update(
                     {
                         event.event_id: event
-                        for event in sync_response.rooms.join[
-                            room_id
-                        ].timeline.events
+                        for event in sync_response.rooms.join[room_id].timeline.events
                         if isinstance(event, RoomMessageText)
                     }
                 )
@@ -93,9 +91,7 @@ async def test_ask_user_waits_for_matching_thread_reply(
                 messages.update(
                     {
                         event.event_id: event
-                        for event in sync_response.rooms.join[
-                            room_id
-                        ].timeline.events
+                        for event in sync_response.rooms.join[room_id].timeline.events
                         if isinstance(event, RoomMessageText)
                     }
                 )
