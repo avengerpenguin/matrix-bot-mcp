@@ -1,0 +1,169 @@
+import hashlib
+import hmac
+import sys
+from pathlib import Path
+
+import httpx
+import pytest
+import pytest_asyncio
+from langchain.agents import create_agent
+from langchain.mcp import MCPAdapter
+from langchain_openai import ChatOpenAI
+from langgraph.graph.state import CompiledStateGraph
+from nio import (
+    AsyncClient,
+    JoinResponse,
+    LoginResponse,
+    RoomCreateResponse,
+    SyncResponse,
+)
+from testcontainers.core.container import DockerContainer
+from testcontainers.core.waiting_utils import wait_for_logs
+
+REGISTRATION_SHARED_SECRET = "*oU;x:ag7F,Ojyu;BdtQ8;Afdi-iMy8ax.jSEMS,rUJeaauu~X"
+ALICE_USERNAME = "alice"
+ALICE_PASSWORD = "password"
+BOT_USERNAME = "bot"
+BOT_PASSWORD = "password"
+
+
+def register_user(base_url: str, username: str, password: str) -> None:
+    nonce_response = httpx.get(
+        f"{base_url}/_synapse/admin/v1/register",
+        timeout=5,
+    )
+    nonce_response.raise_for_status()
+    nonce = nonce_response.json()["nonce"]
+
+    mac = hmac.new(
+        REGISTRATION_SHARED_SECRET.encode(),
+        digestmod=hashlib.sha1,
+    )
+    mac.update(nonce.encode())
+    mac.update(b"\x00")
+    mac.update(username.encode())
+    mac.update(b"\x00")
+    mac.update(password.encode())
+    mac.update(b"\x00")
+    mac.update(b"notadmin")
+
+    register_response = httpx.post(
+        f"{base_url}/_synapse/admin/v1/register",
+        json={
+            "nonce": nonce,
+            "username": username,
+            "password": password,
+            "admin": False,
+            "mac": mac.hexdigest(),
+        },
+        timeout=5,
+    )
+
+    if register_response.status_code == 400:
+        body = register_response.json()
+        if body.get("errcode") == "M_USER_IN_USE":
+            return
+
+    register_response.raise_for_status()
+
+
+@pytest.fixture(scope="session")
+def synapse_url() -> str:
+    data_dir = Path(__file__).parent / "synapse-data"
+
+    container = (
+        DockerContainer("matrixdotorg/synapse:latest")
+        .with_env("SYNAPSE_CONFIG_PATH", "/data/homeserver.yaml")
+        .with_copy_into_container(
+            data_dir / "homeserver.yaml",
+            "/data/homeserver.yaml",
+        )
+        .with_copy_into_container(
+            data_dir / "test.log.config",
+            "/data/test.log.config",
+        )
+        .with_copy_into_container(
+            data_dir / "test.signing.key",
+            "/data/test.signing.key",
+        )
+        .with_exposed_ports(8008)
+    )
+
+    with container:
+        wait_for_logs(
+            container,
+            "Synapse now listening on TCP port 8008",
+            timeout=30,
+        )
+        host = container.get_container_host_ip()
+        port = container.get_exposed_port(8008)
+        base_url = f"http://{host}:{port}"
+        register_user(base_url, ALICE_USERNAME, ALICE_PASSWORD)
+        register_user(base_url, BOT_USERNAME, BOT_PASSWORD)
+        yield base_url
+
+
+@pytest_asyncio.fixture
+async def agent(synapse_url, room_id, bot) -> CompiledStateGraph:
+    async with MCPAdapter(
+        {
+            "mcpServers": {
+                "matrix": {
+                    "transport": "stdio",
+                    "command": sys.executable,
+                    "args": ["-m", "matrix_bot_mcp"],
+                    "cwd": str(Path(__file__).parents[2]),
+                    "env": {
+                        "HOMESERVER": synapse_url,
+                        "USER_ID": bot.user_id,
+                        "ROOM_ID": room_id,
+                        "ACCESS_TOKEN": bot.access_token,
+                        "DEVICE_ID": bot.device_id,
+                    },
+                }
+            }
+        }
+    ) as adapter:
+        tools = await adapter.list_tools()
+        llm = ChatOpenAI(
+            base_url="http://localhost:5276/v1",
+            api_key="dummy",
+            model="mlx-community/Qwen3.5-0.8B-MLX-4bit",
+        )
+        yield create_agent(model=llm, tools=tools)
+
+
+@pytest_asyncio.fixture
+async def room_id(alice, bot) -> str:
+    create_response = await alice.room_create(
+        name="Ask user test room",
+        invite=[bot.user_id],
+    )
+    assert isinstance(create_response, RoomCreateResponse), create_response
+    join_response = await bot.join(create_response.room_id)
+    assert isinstance(join_response, JoinResponse), join_response
+    sync_response = await alice.sync()
+    assert isinstance(sync_response, SyncResponse), sync_response
+    return create_response.room_id
+
+
+@pytest_asyncio.fixture
+async def bot(synapse_url):
+    c = AsyncClient(synapse_url, BOT_USERNAME)
+    try:
+        login = await c.login(BOT_PASSWORD)
+        assert isinstance(login, LoginResponse), login
+        yield c
+    finally:
+        await c.close()
+
+
+@pytest_asyncio.fixture
+async def alice(synapse_url):
+    c = AsyncClient(synapse_url, ALICE_USERNAME)
+    try:
+        login = await c.login(ALICE_PASSWORD)
+        assert isinstance(login, LoginResponse), login
+        yield c
+    finally:
+        await c.close()

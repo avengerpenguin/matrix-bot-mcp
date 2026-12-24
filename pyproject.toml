@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=61.0", "setuptools-scm", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "matrix-bot-mcp"
+dynamic = ["version"]
+requires-python = ">=3.11"
+license = "GPL-3.0-or-later"
+license-files = ["LICEN[CS]E*"]
+dependencies = [
+    "fastmcp",
+    "matrix-nio",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pytest-pikachu",
+    "pytest-asyncio",
+    "ruff",
+    "mypy",
+    "pre-commit",
+    "langchain[mcp]",
+    "langchain-openai",
+    "testcontainers",
+]
+
+[tool.pytest]
+addopts = [
+    "--pikachu",
+    "--import-mode=importlib",
+    "--durations=10",
+]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "TID", "PTH", "PT", "UP", "BLE"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"unittest.mock".msg = "Do not use unittest.mock. Use real objects, fakes, or I/O boundary tools (testcontainers, vcr, wiremock)."
+"mock".msg = "Do not use standalone mock. Prefer Chicago-style state testing."
+"requests".msg = "Use httpx instead of requests for consistency."
+
