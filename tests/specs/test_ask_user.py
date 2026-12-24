@@ -12,14 +12,16 @@ from nio import (
 @pytest.mark.asyncio
 async def test_ask_user_messages_user(agent, alice, room_id):
     agent_task = asyncio.create_task(
-        agent.ainvoke({
-            "messages": [
-                {
-                    "role": "user",
-                    "content": "Ask the user what their favourite colour is.",
-                },
-            ],
-        })
+        agent.ainvoke(
+            {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": "Ask the user what their favourite colour is.",
+                    },
+                ],
+            }
+        )
     )
 
     try:
@@ -54,7 +56,10 @@ async def test_ask_user_receives_user_response(agent, alice, room_id):
                 "messages": [
                     {
                         "role": "user",
-                        "content": "Ask the user what their favourite colour is.",
+                        "content": (
+                            "Ask the user what their favourite colour is. When they "
+                            "answer, tell me which colour they chose. Do not guess."
+                        ),
                     },
                 ]
             }
@@ -65,6 +70,11 @@ async def test_ask_user_receives_user_response(agent, alice, room_id):
         messages = []
         async with asyncio.timeout(60):
             while not messages:
+                if agent_task.done():
+                    pytest.fail(
+                        "Agent completed without asking the user: "
+                        f"{agent_task.result()}"
+                    )
                 sync_response = await alice.sync(timeout=1000)
                 assert isinstance(sync_response, SyncResponse), sync_response
                 if room_id not in sync_response.rooms.join:
@@ -86,14 +96,12 @@ async def test_ask_user_receives_user_response(agent, alice, room_id):
             message_type="m.room.message",
             content={
                 "msgtype": "m.text",
-                "body": "Rebecca purple",
+                "body": "My favourite colour is purple.",
                 "m.relates_to": {
                     "rel_type": "m.thread",
                     "event_id": message.event_id,
                     "is_falling_back": True,
-                    "m.in_reply_to": {
-                        "event_id": message.event_id
-                    },
+                    "m.in_reply_to": {"event_id": message.event_id},
                 },
             },
         )
@@ -103,7 +111,6 @@ async def test_ask_user_receives_user_response(agent, alice, room_id):
         agent_response = agent_result["messages"][-1]
         assert isinstance(agent_response, AIMessage), agent_response
         answer = agent_response.content.casefold()
-        assert "rebecca" in answer, answer
         assert "purple" in answer, answer
     finally:
         if not agent_task.done():

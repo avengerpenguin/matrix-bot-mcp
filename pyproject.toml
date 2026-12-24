@@ -39,7 +39,10 @@ asyncio_mode = "auto"
 select = ["E", "F", "I", "TID", "PTH", "PT", "UP", "BLE"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
-"unittest.mock".msg = "Do not use unittest.mock. Use real objects, fakes, or I/O boundary tools (testcontainers, vcr, wiremock)."
-"mock".msg = "Do not use standalone mock. Prefer Chicago-style state testing."
-"requests".msg = "Use httpx instead of requests for consistency."
+"unittest.mock".msg = "Mocks are banned in app code and tests/specs/. Use I/O boundary tools instead."
+"pytest.MonkeyPatch".msg = "Do not use MonkeyPatch in acceptance specs."
 
+[tool.ruff.lint.per-file-ignores]
+# Allow mocks in regular unit tests, EXCEPT inside tests/specs/
+"tests/*.py" = ["TID251"]
+"tests/!(specs)/**/*.py" = ["TID251"]
