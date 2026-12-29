@@ -11,6 +11,7 @@ from langchain.agents import create_agent
 from langchain.mcp import MCPAdapter
 from langgraph.graph.state import CompiledStateGraph
 from llama_cpp import Llama
+from llama_langchain_chatmodel import LlamaChatModel
 from nio import (
     AsyncClient,
     JoinResponse,
@@ -21,19 +22,15 @@ from nio import (
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.waiting_utils import wait_for_logs
 
-from tests.llama_chat_model import (
-    QWEN_MODEL_FILENAME,
-    QWEN_MODEL_REPO,
-    QWEN_MODEL_REVISION,
-    LlamaChatModel,
-    configure_qwen_chat_template,
-)
-
 REGISTRATION_SHARED_SECRET = "*oU;x:ag7F,Ojyu;BdtQ8;Afdi-iMy8ax.jSEMS,rUJeaauu~X"
 ALICE_USERNAME = "alice"
 ALICE_PASSWORD = "password"
 BOT_USERNAME = "bot"
 BOT_PASSWORD = "password"
+
+QWEN_MODEL_REPO = "bartowski/Qwen2.5-0.5B-Instruct-GGUF"
+QWEN_MODEL_REVISION = "41ba88dbac95fed2528c92514c131d73eb5a174b"
+QWEN_MODEL_FILENAME = "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf"
 
 
 def register_user(base_url: str, username: str, password: str) -> None:
@@ -86,7 +83,6 @@ def llama_model():
         verbose=False,
     )
     try:
-        configure_qwen_chat_template(model)
         yield model
     finally:
         model.close()

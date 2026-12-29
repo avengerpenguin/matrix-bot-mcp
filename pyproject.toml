@@ -22,6 +22,7 @@ dev = [
     "mypy",
     "pre-commit",
     "langchain[mcp]",
+    "llama-langchain-chatmodel",
     "llama-cpp-python",
     "huggingface-hub",
     "testcontainers",
