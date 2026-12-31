@@ -27,6 +27,7 @@ ALICE_USERNAME = "alice"
 ALICE_PASSWORD = "password"
 BOT_USERNAME = "bot"
 BOT_PASSWORD = "password"
+FRESH_BOT_USERNAME = "fresh_bot"
 
 QWEN_MODEL_REPO = "bartowski/Qwen2.5-0.5B-Instruct-GGUF"
 QWEN_MODEL_REVISION = "41ba88dbac95fed2528c92514c131d73eb5a174b"
@@ -126,7 +127,49 @@ def synapse_url() -> str:
         base_url = f"http://{host}:{port}"
         register_user(base_url, ALICE_USERNAME, ALICE_PASSWORD)
         register_user(base_url, BOT_USERNAME, BOT_PASSWORD)
+        register_user(base_url, FRESH_BOT_USERNAME, BOT_PASSWORD)
         yield base_url
+
+
+@pytest_asyncio.fixture
+async def agent_fresh(
+    synapse_url,
+    alice,
+    llama_model,
+    llama_inference_lock,
+) -> CompiledStateGraph:
+    async with MCPAdapter(
+        {
+            "mcpServers": {
+                "matrix": {
+                    "transport": "stdio",
+                    "command": sys.executable,
+                    "args": ["-m", "matrix_bot_mcp"],
+                    "cwd": str(Path(__file__).parents[1]),
+                    "env": {
+                        "HOMESERVER": synapse_url,
+                        "USER_ID": f"@{FRESH_BOT_USERNAME}:test",
+                        "MY_MATRIX_ID": alice.user_id,
+                        "BOT_PASSWORD": BOT_PASSWORD,
+                    },
+                }
+            }
+        }
+    ) as adapter:
+        tools = sorted(await adapter.list_tools(), key=lambda tool: tool.name)
+        model = LlamaChatModel(
+            llm=llama_model,
+            temperature=0.0,
+            inference_lock=llama_inference_lock,
+        )
+        yield create_agent(
+            model=model,
+            tools=tools,
+            system_prompt=(
+                "Use notify_user for updates when no reply is needed. Use ask_user "
+                "only when you need the user's answer before continuing."
+            ),
+        )
 
 
 @pytest_asyncio.fixture
@@ -144,7 +187,7 @@ async def agent(
                     "transport": "stdio",
                     "command": sys.executable,
                     "args": ["-m", "matrix_bot_mcp"],
-                    "cwd": str(Path(__file__).parents[2]),
+                    "cwd": str(Path(__file__).parents[1]),
                     "env": {
                         "HOMESERVER": synapse_url,
                         "USER_ID": bot.user_id,
@@ -189,6 +232,17 @@ async def room_id(alice, bot) -> str:
 @pytest_asyncio.fixture
 async def bot(synapse_url):
     c = AsyncClient(synapse_url, BOT_USERNAME)
+    try:
+        login = await c.login(BOT_PASSWORD)
+        assert isinstance(login, LoginResponse), login
+        yield c
+    finally:
+        await c.close()
+
+
+@pytest_asyncio.fixture
+async def fresh_bot(synapse_url):
+    c = AsyncClient(synapse_url, FRESH_BOT_USERNAME)
     try:
         login = await c.login(BOT_PASSWORD)
         assert isinstance(login, LoginResponse), login

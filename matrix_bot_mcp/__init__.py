@@ -1,7 +1,17 @@
 import os
 
 from fastmcp import FastMCP
-from nio import AsyncClient, RoomMessageText, RoomSendResponse, SyncResponse
+from nio import (
+    AsyncClient,
+    JoinedRoomsResponse,
+    LoginResponse,
+    RoomCreateResponse,
+    RoomGetStateResponse,
+    RoomMessageText,
+    RoomPreset,
+    RoomSendResponse,
+    SyncResponse,
+)
 
 mcp = FastMCP("Matrix Bot MCP 🕵🏻‍♀️🤖🛠️")
 
@@ -16,13 +26,10 @@ async def notify_user(message: str) -> None:
     user_id = os.environ["USER_ID"]
     client = AsyncClient(os.environ["HOMESERVER"], user_id)
     try:
-        client.restore_login(
-            user_id=user_id,
-            device_id=os.environ["DEVICE_ID"],
-            access_token=os.environ["ACCESS_TOKEN"],
-        )
+        await matrix_login(client, user_id)
+        room_id = await get_room_id(client)
         response = await client.room_send(
-            room_id=os.environ["ROOM_ID"],
+            room_id=room_id,
             message_type="m.room.message",
             content={"msgtype": "m.text", "body": message},
         )
@@ -41,18 +48,16 @@ async def ask_user(question: str) -> str:
     user_id = os.environ["USER_ID"]
     client = AsyncClient(os.environ["HOMESERVER"], user_id)
     try:
-        client.restore_login(
-            user_id=user_id,
-            device_id=os.environ["DEVICE_ID"],
-            access_token=os.environ["ACCESS_TOKEN"],
-        )
+        await matrix_login(client, user_id)
         sync_response = await client.sync(timeout=0)
         if not isinstance(sync_response, SyncResponse):
             raise RuntimeError(f"Failed to sync Matrix messages: {sync_response}")
         since = sync_response.next_batch
 
+        room_id = await get_room_id(client)
+
         response = await client.room_send(
-            room_id=os.environ["ROOM_ID"],
+            room_id=room_id,
             message_type="m.room.message",
             content={"msgtype": "m.text", "body": question},
         )
@@ -65,12 +70,15 @@ async def ask_user(question: str) -> str:
                 raise RuntimeError(f"Failed to sync Matrix messages: {sync_response}")
             since = sync_response.next_batch
 
-            room = sync_response.rooms.join.get(os.environ["ROOM_ID"])
+            room = sync_response.rooms.join.get(room_id)
             if room is None:
                 continue
 
             for event in room.timeline.events:
-                if not isinstance(event, RoomMessageText) or event.sender == user_id:
+                if (
+                    not isinstance(event, RoomMessageText)
+                    or event.sender == client.user_id
+                ):
                     continue
                 relation = event.source.get("content", {}).get("m.relates_to", {})
                 if (
@@ -80,3 +88,65 @@ async def ask_user(question: str) -> str:
                     return event.body
     finally:
         await client.close()
+
+
+async def matrix_login(client: AsyncClient, user_id: str) -> None:
+    if "ACCESS_TOKEN" in os.environ:
+        client.restore_login(
+            user_id=user_id,
+            device_id=os.environ["DEVICE_ID"],
+            access_token=os.environ["ACCESS_TOKEN"],
+        )
+        return
+
+    response = await client.login(os.environ["BOT_PASSWORD"])
+    if not isinstance(response, LoginResponse):
+        raise RuntimeError(f"Failed to log in to Matrix: {response}")
+
+
+async def get_room_id(client: AsyncClient) -> str:
+    if "ROOM_ID" in os.environ:
+        return os.environ["ROOM_ID"]
+    return await get_or_create_dm_room(client)
+
+
+async def get_or_create_dm_room(client: AsyncClient) -> str:
+    operator_id = os.environ["MY_MATRIX_ID"]
+    rooms_response = await client.joined_rooms()
+    if not isinstance(rooms_response, JoinedRoomsResponse):
+        raise RuntimeError(f"Failed to list joined Matrix rooms: {rooms_response}")
+
+    for room_id in rooms_response.rooms:
+        state_response = await client.room_get_state(room_id)
+        if not isinstance(state_response, RoomGetStateResponse):
+            raise RuntimeError(
+                f"Failed to read Matrix room {room_id}: {state_response}"
+            )
+
+        state = {
+            (event["type"], event["state_key"]): event["content"]
+            for event in state_response.events
+        }
+        if state.get(("m.room.join_rules", ""), {}).get("join_rule") != "invite":
+            continue
+        history = state.get(("m.room.history_visibility", ""), {})
+        if history.get("history_visibility") == "world_readable":
+            continue
+
+        members = {
+            user_id
+            for (event_type, user_id), content in state.items()
+            if event_type == "m.room.member"
+            and content.get("membership") in ("join", "invite")
+        }
+        if members == {client.user_id, operator_id}:
+            return room_id
+
+    response = await client.room_create(
+        is_direct=True,
+        invite=[operator_id],
+        preset=RoomPreset.private_chat,
+    )
+    if not isinstance(response, RoomCreateResponse):
+        raise RuntimeError(f"Failed to create Matrix DM: {response}")
+    return response.room_id

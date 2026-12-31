@@ -5,6 +5,19 @@ clarifying question over Matrix when the human is not otherwise in the loop.
 `notify_user` sends a fire-and-forget update; `ask_user` waits for a reply in
 the thread of its question.
 
+## Matrix configuration
+
+Set `HOMESERVER` and `USER_ID` for the bot account. Provide one of:
+
+- `BOT_PASSWORD`: the server logs in as the bot when a tool is called.
+- `ACCESS_TOKEN` and `DEVICE_ID`: the server restores an existing session
+  instead of logging in with the password.
+
+Set `ROOM_ID` to send messages to an existing room. If it is omitted, set
+`MY_MATRIX_ID` to the operator's full Matrix user ID. The bot reuses a private
+room with just the bot and operator, or creates a direct room and invites the
+operator. The operator needs to accept a new invitation to see the messages.
+
 ## Development and acceptance tests
 
 Install the development dependencies and run the test suite with:
