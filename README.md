@@ -18,6 +18,14 @@ Set `ROOM_ID` to send messages to an existing room. If it is omitted, set
 room with just the bot and operator, or creates a direct room and invites the
 operator. The operator needs to accept a new invitation to see the messages.
 
+Successful password logins and resolved DM room IDs are cached in memory while
+the module is loaded, and shared by `notify_user` and `ask_user`. Sessions are
+scoped to the homeserver and configured bot ID; DM rooms are scoped to the
+homeserver, authenticated bot ID, and operator ID. Concurrent calls share setup,
+but keep separate clients and sync state. Explicit `ACCESS_TOKEN`/`DEVICE_ID` and
+`ROOM_ID` settings take precedence. Restarting clears the caches; expired tokens
+and stale room IDs are not automatically refreshed.
+
 ## Development and acceptance tests
 
 Install the development dependencies and run the test suite with:

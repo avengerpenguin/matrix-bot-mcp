@@ -1,3 +1,4 @@
+import asyncio
 import os
 
 from fastmcp import FastMCP
@@ -14,6 +15,11 @@ from nio import (
 )
 
 mcp = FastMCP("Matrix Bot MCP 🕵🏻‍♀️🤖🛠️")
+
+_login_cache: dict[tuple[str, str], LoginResponse] = {}
+_login_locks: dict[tuple[str, str], asyncio.Lock] = {}
+_room_cache: dict[tuple[str, str, str], str] = {}
+_room_locks: dict[tuple[str, str, str], asyncio.Lock] = {}
 
 
 @mcp.tool
@@ -99,15 +105,32 @@ async def matrix_login(client: AsyncClient, user_id: str) -> None:
         )
         return
 
-    response = await client.login(os.environ["BOT_PASSWORD"])
-    if not isinstance(response, LoginResponse):
-        raise RuntimeError(f"Failed to log in to Matrix: {response}")
+    key = (client.homeserver, user_id)
+    async with _login_locks.setdefault(key, asyncio.Lock()):
+        session = _login_cache.get(key)
+        if session is not None:
+            client.restore_login(
+                user_id=session.user_id,
+                device_id=session.device_id,
+                access_token=session.access_token,
+            )
+            return
+
+        response = await client.login(os.environ["BOT_PASSWORD"])
+        if not isinstance(response, LoginResponse):
+            raise RuntimeError(f"Failed to log in to Matrix: {response}")
+        _login_cache[key] = response
 
 
 async def get_room_id(client: AsyncClient) -> str:
     if "ROOM_ID" in os.environ:
         return os.environ["ROOM_ID"]
-    return await get_or_create_dm_room(client)
+
+    key = (client.homeserver, client.user_id, os.environ["MY_MATRIX_ID"])
+    async with _room_locks.setdefault(key, asyncio.Lock()):
+        if key not in _room_cache:
+            _room_cache[key] = await get_or_create_dm_room(client)
+        return _room_cache[key]
 
 
 async def get_or_create_dm_room(client: AsyncClient) -> str:
