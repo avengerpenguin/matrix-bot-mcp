@@ -9,7 +9,7 @@ the thread of its question.
 
 Set `HOMESERVER` and `USER_ID` for the bot account. Provide one of:
 
-- `BOT_PASSWORD`: the server logs in as the bot when a tool is called.
+- `BOT_PASSWORD`: the server logs in as the bot at startup.
 - `ACCESS_TOKEN` and `DEVICE_ID`: the server restores an existing session
   instead of logging in with the password.
 
@@ -18,13 +18,13 @@ Set `ROOM_ID` to send messages to an existing room. If it is omitted, set
 room with just the bot and operator, or creates a direct room and invites the
 operator. The operator needs to accept a new invitation to see the messages.
 
-Successful password logins and resolved DM room IDs are cached in memory while
-the module is loaded, and shared by `notify_user` and `ask_user`. Sessions are
-scoped to the homeserver and configured bot ID; DM rooms are scoped to the
-homeserver, authenticated bot ID, and operator ID. Concurrent calls share setup,
-but keep separate clients and sync state. Explicit `ACCESS_TOKEN`/`DEVICE_ID` and
-`ROOM_ID` settings take precedence. Restarting clears the caches; expired tokens
-and stale room IDs are not automatically refreshed.
+The server authenticates and resolves the room once at startup. Both tools
+share the Matrix client and room until the server shuts down and closes the
+client. Expired tokens and stale room IDs are not automatically refreshed.
+
+Optionally set `BOT_NAME` to update the bot's display name, or `AVATAR_URI` to
+set its avatar from a base64 data URI, such as `data:image/png;base64,...`.
+These updates also run at startup if configured.
 
 ## Development and acceptance tests
 

@@ -9,6 +9,7 @@ import pytest
 import pytest_asyncio
 from langchain.agents import create_agent
 from langchain.mcp import MCPAdapter
+from langchain_core.runnables import RunnableLambda
 from langgraph.graph.state import CompiledStateGraph
 from llama_cpp import Llama
 from llama_langchain_chatmodel import LlamaChatModel
@@ -131,45 +132,50 @@ def synapse_url() -> str:
         yield base_url
 
 
-@pytest_asyncio.fixture
-async def agent_fresh(
+@pytest.fixture
+def agent_fresh(
     synapse_url,
     alice,
     llama_model,
     llama_inference_lock,
-) -> CompiledStateGraph:
-    async with MCPAdapter(
-        {
-            "mcpServers": {
-                "matrix": {
-                    "transport": "stdio",
-                    "command": sys.executable,
-                    "args": ["-m", "matrix_bot_mcp"],
-                    "cwd": str(Path(__file__).parents[1]),
-                    "env": {
-                        "HOMESERVER": synapse_url,
-                        "USER_ID": f"@{FRESH_BOT_USERNAME}:test",
-                        "MY_MATRIX_ID": alice.user_id,
-                        "BOT_PASSWORD": BOT_PASSWORD,
-                    },
+) -> RunnableLambda:
+    # Startup can create the invitation; let the spec take its baseline first.
+    async def invoke(request):
+        async with MCPAdapter(
+            {
+                "mcpServers": {
+                    "matrix": {
+                        "transport": "stdio",
+                        "command": sys.executable,
+                        "args": ["-m", "matrix_bot_mcp"],
+                        "cwd": str(Path(__file__).parents[1]),
+                        "env": {
+                            "HOMESERVER": synapse_url,
+                            "USER_ID": f"@{FRESH_BOT_USERNAME}:test",
+                            "MY_MATRIX_ID": alice.user_id,
+                            "BOT_PASSWORD": BOT_PASSWORD,
+                        },
+                    }
                 }
             }
-        }
-    ) as adapter:
-        tools = sorted(await adapter.list_tools(), key=lambda tool: tool.name)
-        model = LlamaChatModel(
-            llm=llama_model,
-            temperature=0.0,
-            inference_lock=llama_inference_lock,
-        )
-        yield create_agent(
-            model=model,
-            tools=tools,
-            system_prompt=(
-                "Use notify_user for updates when no reply is needed. Use ask_user "
-                "only when you need the user's answer before continuing."
-            ),
-        )
+        ) as adapter:
+            tools = sorted(await adapter.list_tools(), key=lambda tool: tool.name)
+            model = LlamaChatModel(
+                llm=llama_model,
+                temperature=0.0,
+                inference_lock=llama_inference_lock,
+            )
+            agent = create_agent(
+                model=model,
+                tools=tools,
+                system_prompt=(
+                    "Use notify_user for updates when no reply is needed. Use ask_user "
+                    "only when you need the user's answer before continuing."
+                ),
+            )
+            return await agent.ainvoke(request)
+
+    return RunnableLambda(invoke)
 
 
 @pytest_asyncio.fixture
